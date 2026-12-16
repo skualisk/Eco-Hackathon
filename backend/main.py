@@ -80,25 +80,25 @@ SCENARIOS = {
 }
 
 
-def now_iso() -> str:
+def now_iso() -> str:                                #THIS USER DEFINED FUNCTION IS USED TO ADD TIME
     return datetime.now(timezone.utc).isoformat()
 
 
-def segment_names() -> list[str]:
+def segment_names() -> list[str]:                     #BUILDS THE LIST OF SEGMENT NAMES ..EG:N1,N2,N3...,N6.
     return [f"{NODE_IDS[i]}-{NODE_IDS[i + 1]}" for i in range(N_SEG)]
 
 
 # ==========================================================================
 # Hydraulic helpers (shared by the simulator and the localiser)
 # ==========================================================================
-def segment_drop(q0: float, rate: float = 0.0, x_leak: float = 0.0) -> float:
+def segment_drop(q0: float, rate: float = 0.0, x_leak: float = 0.0) -> float: #IS USED TO PREDICT PRESSURE LOST ACROSS 200m SEGMENT WITH OR WITHOUT LEAK
     """Pressure drop (bar) across one 200 m segment.
     q0 = flow entering the segment, rate = leak size, x_leak = leak position in segment (m)."""
     q = q0 - DEMAND_LOSS_PER_M * _M - rate * (_M >= x_leak)
     return float(K_FRICTION * np.sum(q ** 2) + LEAK_SAG_PER_LPM * rate)
 
 
-def locate_in_segment(q0: float, rate: float, observed_dp: float) -> float:
+def locate_in_segment(q0: float, rate: float, observed_dp: float) -> float:    #FINDS LEAK POSITION IN SEGMENT BY MATCHING PREDICTED TO MEASURED PRESSURE DROP.
     """Find the leak position (m from segment start) whose predicted pressure drop
     best matches the observed drop. Leaks nearer the end of the segment keep flow
     (and so friction) higher over a longer stretch, which is what makes this work."""
@@ -112,18 +112,18 @@ def locate_in_segment(q0: float, rate: float, observed_dp: float) -> float:
 # Simulated network (digital twin)
 # ==========================================================================
 class Network:
-    def __init__(self, noise_enabled: bool = True) -> None:
+    def __init__(self, noise_enabled: bool = True) -> None:      #Creates a healthy network with an empty leaks dictionary
         self.noise_enabled = noise_enabled
         self.leaks: dict[int, dict] = {}   # segment index -> {"rate", "x_m"}
 
-    def reset(self) -> None:
+    def reset(self) -> None:                           #Removes all leaks
         self.leaks.clear()
 
-    def repair(self, seg_idx: int) -> Optional[dict]:
+    def repair(self, seg_idx: int) -> Optional[dict]:     #Removes the leak in one segment and returns it, or None
         """Fix the leak in one segment. Returns the leak that was fixed, or None."""
         return self.leaks.pop(seg_idx, None)
 
-    def inject(self, seg_idx: int, rate: float, position: float) -> float:
+    def inject(self, seg_idx: int, rate: float, position: float) -> float:      #Adds a leak inside a segment and returns its position in metres
         position = min(max(position, 0.02), 0.98)  # keep the leak strictly inside the segment
         x_m = int(round((seg_idx + position) * SEG_LEN_M))
         self.leaks[seg_idx] = {"rate": float(rate), "x_m": x_m}
@@ -137,7 +137,7 @@ class Network:
     def inlet_pressure(t: float) -> float:
         return BASE_PRESSURE + 0.05 * math.sin(2 * math.pi * t / (DEMAND_PERIOD_S * 1.7))
 
-    def profile(self, t: Optional[float] = None) -> tuple[np.ndarray, np.ndarray]:
+    def profile(self, t: Optional[float] = None) -> tuple[np.ndarray, np.ndarray]:    #Computes the true flow and pressure at every metre of the pipe
         """True (noise-free) flow and pressure at every metre, 0..1000."""
         t = time.time() if t is None else t
         q_in = BASE_FLOW * self.demand_factor(t)

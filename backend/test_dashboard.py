@@ -1,7 +1,9 @@
 """Run: python -m unittest   (needs: pip install httpx)"""
 import os
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 
 os.environ["LEAK_DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["LEAK_CORPORATE_PASSWORD"] = "test-corporate"
@@ -110,6 +112,121 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.client.post("/dashboard/plug/X").status_code, 404)
         self.assertEqual(
             self.client.post("/dashboard/plug/N1-N2").status_code, 409)
+
+    # ---- description (optional note on a repair) ----
+    def plug(self, segment="N4-N5", body=None):
+        return self.client.post(f"/dashboard/plug/{segment}", json=body) \
+            if body is not None else self.client.post(f"/dashboard/plug/{segment}")
+
+    def test_description_is_optional(self):
+        main.network.inject(3, 20.0, 0.5)
+        run()
+        self.assertEqual(self.plug().status_code, 200)  # no body at all
+        self.assertIsNone(d.tracker.events[0]["description"])
+        self.assertIsNone(self.client.get("/repairs").json()[0]["description"])
+
+    def test_description_is_saved_trimmed(self):
+        main.network.inject(3, 20.0, 0.5)
+        run()
+        self.assertEqual(self.plug(body={"description": "  Replaced the valve  "}).status_code, 200)
+        self.assertEqual(d.tracker.events[0]["description"], "Replaced the valve")
+        self.assertEqual(self.client.get("/repairs").json()[0]["description"], "Replaced the valve")
+        shown = self.client.get("/dashboard/state").json()["events"][0]
+        self.assertEqual(shown["description"], "Replaced the valve")
+
+    def test_blank_description_counts_as_none(self):
+        main.network.inject(3, 20.0, 0.5)
+        run()
+        self.assertEqual(self.plug(body={"description": "   "}).status_code, 200)
+        self.assertIsNone(d.tracker.events[0]["description"])
+
+    def test_description_too_long_is_rejected(self):
+        main.network.inject(3, 20.0, 0.5)
+        run()
+        self.assertEqual(self.plug(body={"description": "x" * 501}).status_code, 422)
+        self.assertIn(3, main.network.leaks)  # nothing was repaired
+
+    def test_old_repair_route_takes_a_description_too(self):
+        main.network.inject(3, 20.0, 0.5)
+        run()
+        r = self.client.post("/repair/N4-N5", json={"description": "Clamp fitted"})
+        self.assertEqual(r.json()["description"], "Clamp fitted")
+        self.assertEqual(d.tracker.events[0]["description"], "Clamp fitted")
+
+    def test_failed_repair_drops_the_description(self):
+        main.network.inject(2, 20.0, 0.5)
+        run()
+        d.tracker.plug(2, "Asha", "Tried a patch")
+        run()
+        self.assertEqual(d.tracker.events[0]["state"], "open")
+        self.assertIsNone(d.tracker.events[0]["description"])
+
+    # ---- search ----
+    def make_history(self):
+        """Event 1: N2-N3 plugged with a note. Event 2: N4-N5 still open."""
+        main.network.inject(1, 20.0, 0.5)
+        run()
+        self.plug("N2-N3", {"description": "Replaced cracked Valve"})
+        run()
+        main.network.inject(3, 20.0, 0.5)
+        run()
+
+    def found(self, q):
+        r = self.client.get("/dashboard/events", params={"q": q})
+        self.assertEqual(r.status_code, 200)
+        return [e["segment"] for e in r.json()]
+
+    def test_search_without_text_returns_everything_newest_first(self):
+        self.make_history()
+        self.assertEqual(self.found(""), ["N4-N5", "N2-N3"])
+
+    def test_search_matches_zone_status_person_and_description(self):
+        self.make_history()
+        self.assertEqual(self.found("n4-n5"), ["N4-N5"])
+        self.assertEqual(self.found("plugged"), ["N2-N3"])
+        self.assertEqual(self.found("open"), ["N4-N5"])
+        self.assertEqual(self.found("asha"), ["N2-N3"])
+        self.assertEqual(self.found("valve"), ["N2-N3"])  # case-insensitive
+        self.assertEqual(self.found("possible"), [])      # both are full leaks
+        self.assertEqual(self.found("leak detected"), ["N4-N5", "N2-N3"])
+
+    def test_search_needs_every_word_and_can_find_nothing(self):
+        self.make_history()
+        self.assertEqual(self.found("cracked valve"), ["N2-N3"])
+        self.assertEqual(self.found("cracked n4-n5"), [])
+        self.assertEqual(self.found("nothing like this"), [])
+
+    def test_search_respects_limit_and_requires_login(self):
+        self.make_history()
+        r = self.client.get("/dashboard/events", params={"limit": 1})
+        self.assertEqual(len(r.json()), 1)
+        self.assertEqual(TestClient(main.app).get("/dashboard/events").status_code, 401)
+        corp = self.client.get("/dashboard/events", headers=self.auth("corporate"))
+        self.assertEqual(corp.status_code, 200)  # corporate may search
+
+    def test_repairs_search_and_wildcards_are_literal(self):
+        main.store._exec("DELETE FROM repairs")  # the test database is shared
+        self.make_history()
+        got = lambda q: [r["segment"] for r in self.client.get("/repairs", params={"q": q}).json()]
+        self.assertEqual(got("valve"), ["N2-N3"])
+        self.assertEqual(got("N2-N3 asha"), ["N2-N3"])
+        self.assertEqual(got("zzz"), [])
+        self.assertEqual(got("%"), [])   # % is not a wildcard
+        self.assertEqual(got("_"), [])
+        self.assertEqual(len(got("")), 1)
+
+    def test_old_database_gets_the_description_column(self):
+        path = os.path.join(tempfile.mkdtemp(), "old.db")
+        with closing(sqlite3.connect(path)) as conn:  # the schema from before descriptions
+            conn.execute("CREATE TABLE repairs(ts TEXT, segment TEXT, leak_rate REAL, "
+                         "position_m REAL, employee TEXT)")
+            conn.execute("INSERT INTO repairs VALUES ('2026-01-01', 'N1-N2', 5, 100, 'Ravi')")
+            conn.commit()
+        store = main.Store(path)
+        store.add_repair("N3-N4", 9.0, 500.0, "Asha", "New note")
+        rows = store.repairs(10)
+        self.assertEqual([(r["employee"], r["description"]) for r in rows],
+                         [("Asha", "New note"), ("Ravi", None)])
 
 
 if __name__ == "__main__":

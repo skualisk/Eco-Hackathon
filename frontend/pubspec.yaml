@@ -1,0 +1,17 @@
+name: leakwatch
+description: Water leak detection dashboard
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+
+flutter:
+  uses-material-design: true

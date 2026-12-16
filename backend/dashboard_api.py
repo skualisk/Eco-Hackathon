@@ -4,8 +4,9 @@ Run:  uvicorn dashboard_api:app --port 8000
 """
 import threading
 import time
+from typing import Optional
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
 
 import main
 from auth import require_employee
@@ -14,6 +15,7 @@ from main import app, now_iso
 POSSIBLE_FLOW = 1.0   # L/min above normal loss = "might have" (sensor noise is +/-0.4)
 SETTLE_TICKS = 3      # ticks needed before a status is lowered or a repair judged
 RANK = {"ok": 0, "suspect": 1, "leak": 2}
+LEVEL_WORDS = {"leak": "leak detected", "suspect": "possible leak"}  # as the app words them
 
 
 class Tracker:
@@ -75,7 +77,8 @@ class Tracker:
             event = {"id": len(self.events) + 1, "segment": main.segment_names()[i],
                      "detected_at": now_iso(), "confirmed_at": None,
                      "closed_at": None, "state": "open", "level": status,
-                     "loss_rate": 0.0, "wait": 0, "repaired_by": None}
+                     "loss_rate": 0.0, "wait": 0, "repaired_by": None,
+                     "description": None}
             self.open[i] = event
             self.events.append(event)
         if event["state"] == "verifying":
@@ -83,6 +86,7 @@ class Tracker:
             if event["wait"] > SETTLE_TICKS:  # still leaking: repair failed
                 event["state"] = "open"
                 event["repaired_by"] = None
+                event["description"] = None
             return  # keep the pre-repair loss rate for the savings figure
         if excess > 0:
             event["loss_rate"] = round(excess, 2)
@@ -91,18 +95,39 @@ class Tracker:
             event["level"] = "leak"
             event["confirmed_at"] = event["confirmed_at"] or now_iso()
 
-    def plug(self, i, who=None):
+    def plug(self, i, who=None, description=None):
         with self.lock:
             event = self.open.get(i)
             if event is None or event["state"] == "verifying":
                 return False
-            event.update(state="verifying", wait=0, repaired_by=who)
+            event.update(state="verifying", wait=0, repaired_by=who,
+                         description=description)
             return True
 
     def can_plug(self, i):
         with self.lock:
             event = self.open.get(i)
             return event is not None and event["state"] != "verifying"
+
+    @staticmethod
+    def _public(event):
+        return {k: v for k, v in event.items() if k != "wait"}
+
+    @staticmethod
+    def _text(event):
+        """Everything a person might type to find this event, lower case."""
+        parts = [event["segment"], event["state"], event["level"],
+                 LEVEL_WORDS.get(event["level"], ""), event["repaired_by"],
+                 event["description"], event["detected_at"]]
+        return " ".join(p for p in parts if p).lower()
+
+    def search(self, q, limit=200):
+        """Newest first. Every word in `q` must appear somewhere in the event."""
+        words = (q or "").lower().split()
+        with self.lock:
+            hits = [self._public(e) for e in reversed(self.events)
+                    if all(w in self._text(e) for w in words)]
+        return hits[:limit]
 
     def state(self, readings, analysis):
         with self.lock:
@@ -130,8 +155,7 @@ class Tracker:
                     "detected_at": event and event["detected_at"]})
             saved = sum(rate * (time.time() - since) / 60
                         for rate, since in self.repairs)
-            events = [{k: v for k, v in e.items() if k != "wait"}
-                      for e in reversed(self.events)]
+            events = [self._public(e) for e in reversed(self.events)]
         metrics = analysis["metrics"]
         return {
             "segments": segments,
@@ -164,10 +188,10 @@ main.tick = tracked_tick  # the background loop and every endpoint now use this
 _add_repair = main.store.add_repair
 
 
-def tracked_add_repair(segment, rate, pos, employee):
+def tracked_add_repair(segment, rate, pos, employee, description=None):
     """Runs for every repair, from /repair or /dashboard/plug."""
-    _add_repair(segment, rate, pos, employee)
-    tracker.plug(main.segment_names().index(segment), employee)
+    _add_repair(segment, rate, pos, employee, description)
+    tracker.plug(main.segment_names().index(segment), employee, description)
 
 
 main.store.add_repair = tracked_add_repair
@@ -182,12 +206,22 @@ def dashboard_state():
     return tracker.state(readings, analysis)
 
 
+@app.get("/dashboard/events")
+def dashboard_events(q: str = Query("", max_length=100),
+                     limit: int = Query(200, ge=1, le=1000)):
+    """Leak log, newest first. ?q=words keeps events matching every word in the
+    zone, status, who repaired it, its description or the detection date."""
+    return tracker.search(q, limit)
+
+
 @app.post("/dashboard/plug/{segment}")
-def plug(segment: str, user: dict = Depends(require_employee)):
+def plug(segment: str, note: Optional[main.RepairNote] = None,
+         user: dict = Depends(require_employee)):
     names = main.segment_names()
     if segment not in names:
         raise HTTPException(404, "Unknown segment")
     if not tracker.can_plug(names.index(segment)):
         raise HTTPException(409, "Nothing to plug, or already verifying")
-    main.repair_pipe(segment, user)  # logs who did it; readings must confirm it
+    # logs who did it (and the optional description); readings must confirm it
+    main.repair_pipe(segment, user, note)
     return {"status": "verifying"}

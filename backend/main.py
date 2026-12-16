@@ -320,7 +320,11 @@ class Store:
                         confidence INTEGER, severity TEXT, loss_percent REAL,
                         network_health REAL, ml_anomaly INTEGER)""")
         self._exec("""CREATE TABLE IF NOT EXISTS repairs(
-                        ts TEXT, segment TEXT, leak_rate REAL, position_m REAL, employee TEXT)""")
+                        ts TEXT, segment TEXT, leak_rate REAL, position_m REAL, employee TEXT,
+                        description TEXT)""")
+        columns = [r[1] for r in self._exec("PRAGMA table_info(repairs)", fetch=True)]
+        if "description" not in columns:  # database created before descriptions existed
+            self._exec("ALTER TABLE repairs ADD COLUMN description TEXT")
 
     def _exec(self, sql: str, params=(), many=None, fetch=False):
         with self.lock, closing(sqlite3.connect(self.path, timeout=10)) as conn:
@@ -361,13 +365,26 @@ class Store:
                           "ORDER BY rowid DESC LIMIT ?", (node, limit), fetch=True)
         return [{"timestamp": r[0], "flow": r[1], "pressure": r[2]} for r in rows][::-1]
 
-    def add_repair(self, segment: str, rate: float, pos: float, employee: str) -> None:
-        self._exec("INSERT INTO repairs VALUES (?,?,?,?,?)",
-                   (now_iso(), segment, rate, pos, employee))
+    def add_repair(self, segment: str, rate: float, pos: float, employee: str,
+                   description: Optional[str] = None) -> None:
+        self._exec("INSERT INTO repairs (ts, segment, leak_rate, position_m, employee, description) "
+                   "VALUES (?,?,?,?,?,?)",
+                   (now_iso(), segment, rate, pos, employee, description))
 
-    def repairs(self, limit: int) -> list[dict]:
-        rows = self._exec("SELECT * FROM repairs ORDER BY rowid DESC LIMIT ?", (limit,), fetch=True)
-        keys = ["timestamp", "segment", "leak_rate", "position_m", "employee"]
+    def repairs(self, limit: int, q: Optional[str] = None) -> list[dict]:
+        """Newest first. `q` keeps only repairs where every word appears in the
+        segment, employee, description or date (case-insensitive)."""
+        columns = ["ts", "segment", "employee", "description"]
+        where, params = [], []
+        for word in (q or "").split():
+            like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(" + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in columns) + ")")
+            params += [like] * len(columns)
+        sql = "SELECT ts, segment, leak_rate, position_m, employee, description FROM repairs"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        rows = self._exec(sql + " ORDER BY rowid DESC LIMIT ?", (*params, limit), fetch=True)
+        keys = ["timestamp", "segment", "leak_rate", "position_m", "employee", "description"]
         return [dict(zip(keys, r)) for r in rows]
 
     def clear(self) -> None:
@@ -424,6 +441,16 @@ class LeakRequest(BaseModel):
                                    examples=["N3-N4"])
     leak_rate: float = Field(14.0, gt=0, le=50, description="Leak size in L/min")
     position: float = Field(0.5, ge=0, le=1, description="Fraction along the segment (0-1)")
+
+
+class RepairNote(BaseModel):
+    description: Optional[str] = Field(None, max_length=500,
+                                       description="Optional note about the leak or its repair")
+
+
+def clean_description(text: Optional[str]) -> Optional[str]:
+    """Trim the note; blank means no description."""
+    return (text or "").strip() or None
 
 
 # ==========================================================================
@@ -539,24 +566,29 @@ def run_scenario(name: str, user: dict = Depends(require_employee)):
 
 
 @app.post("/repair/{segment}")
-def repair_pipe(segment: str, user: dict = Depends(require_employee)):
-    """EMPLOYEE ONLY: fix the leak in a segment and log who did it."""
+def repair_pipe(segment: str, user: dict = Depends(require_employee),
+                note: Optional[RepairNote] = None):
+    """EMPLOYEE ONLY: fix the leak in a segment and log who did it.
+    The body is optional: {"description": "..."} adds a note to the log."""
     segs = segment_names()
     if segment not in segs:
         raise HTTPException(400, f"Unknown segment '{segment}'. Valid: {segs}")
     leak = network.repair(segs.index(segment))
     if leak is None:
         raise HTTPException(404, f"No active leak in {segment}")
-    store.add_repair(segment, leak["rate"], leak["x_m"], user["name"])
+    description = clean_description(note.description if note else None)
+    store.add_repair(segment, leak["rate"], leak["x_m"], user["name"], description)
     tick()
     return {"status": "pipe repaired", "segment": segment, "repaired_by": user["name"],
-            "leak_rate": leak["rate"], "position_m": leak["x_m"]}
+            "leak_rate": leak["rate"], "position_m": leak["x_m"], "description": description}
 
 
 @app.get("/repairs")
-def repair_log(limit: int = Query(50, ge=1, le=500)):
-    """Repair history (both roles can view it)."""
-    return store.repairs(limit)
+def repair_log(limit: int = Query(50, ge=1, le=500),
+               q: Optional[str] = Query(None, max_length=100,
+                                        description="Search words (segment, employee, description, date)")):
+    """Repair history (both roles can view it). Add ?q=word to search it."""
+    return store.repairs(limit, q)
 
 
 @app.post("/reset")

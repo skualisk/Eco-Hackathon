@@ -22,7 +22,7 @@ As we do not have access to sensors we have used a Python backend running a simu
 11. [Future scope](#future-scope)
 12. [Known limitations and security notes](#known-limitations-and-security-notes)
 13. [AI Usage](#AI Usage).
-
+14. [References](#References)
 ---
 
 ## Problems we are solving
@@ -220,3 +220,35 @@ Detection times, repairs and water saved on the dashboard live in memory and are
 - AI was used in the making of this project. models used were: Sonnet 5.5, GPT-6 and GPT-6.2 Sol (through Copilot)
 - **GPT-6 and GPT-6.2 Sol** were used in the initial phases for research. The project originally started by assuming lasers would pass through pipes and use a deviation in the laser's path that there was turbulent flow/ a leak. However, through research with these models, we found the shortcomings of this approach and moved our approach to the sensor and section way mentioned earlier.
 - **Sonnet 5.5** was used for syntax queries and for assistance with writing the flutter dashboard
+
+##References
+For the Pitch:
+-Slide 8:
+   • Amar Ujala. (n.d.). [Article title needed]. [Link needed]
+• Coastal Digest. (2026, November 24). Highway clearance delays Rs 780-cr drinking water project in Dakshina Kannada. https://coastaldigest.com/highway-clearance-delays-rs-780-cr-drinking-water-project-in-dakshina-kannada/
+• Free Press Journal. (2025, September 24). Mumbai news: 12 days after water pipeline burst, Mantralaya road remains closed for traffic movement. https://www.freepressjournal.in/mumbai/mumbai-news-12-days-after-water-pipeline-burst-mantralaya-road-remains-closed-for-traffic-movement
+• Free Press Journal. (2026). Mumbai traffic alert: Andheri East road beneath Vijaynagar Bridge to remain closed for over six months; check diversions. https://www.freepressjournal.in/mumbai/mumbai-traffic-alert-andheri-east-road-beneath-vijaynagar-bridge-to-remain-closed-for-over-six-months-check-diversions
+
+-code:
+
+A. Hydraulic Modelling and Water Distribution Systems
+
+1. U.S. Environmental Protection Agency (2020). EPANET 2.2 User Manual.
+
+2. Machine learning model and strategy for fast and accurate detection of leaks in water supply network. (2021). Journal of Infrastructure Preservation and Resilience.
+
+B. Machine Learning and Anomaly Detection
+
+3. Liu, F. T., Ting, K. M., & Zhou, Z.-H. (2008). Isolation Forest. 2008 Eighth IEEE International Conference on Data Mining, 413–422.
+
+4. Liu, F. T., Ting, K. M., & Zhou, Z.-H. (2012). Isolation-based anomaly detection. ACM Transactions on Knowledge Discovery from Data, 6(1).
+
+5. Scikit-learn Developers. IsolationForest Documentation. https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html
+
+C. Software Development and Implementation
+
+6. FastAPI Developers. FastAPI Documentation. https://fastapi.tiangolo.com/
+
+7. Flutter Developers. Flutter Documentation. https://docs.flutter.dev/
+
+8. SQLite Developers. SQLite Documentation. https://www.sqlite.org/docs.html

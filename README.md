@@ -21,7 +21,7 @@ As we do not have access to sensors we have used a Python backend running a simu
 10. [Leak log: search and descriptions](#leak-log-search-and-descriptions)
 11. [Future scope](#future-scope)
 12. [Known limitations and security notes](#known-limitations-and-security-notes)
-13. [AI Usage](#AI Usage).
+13. [AI Usage](#AI-Usage).
 14. [References](#References)
 ---
 

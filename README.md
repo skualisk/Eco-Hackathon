@@ -123,7 +123,7 @@ leakwatch_v8/
 ### 1. Backend (Windows)
 
 ```powershell
-cd backend
+cd backend (filepath to backend)
 py -m pip install -r requirements.txt
 py -m uvicorn dashboard_api:app --port 8000
 ```
@@ -135,7 +135,7 @@ On macOS or Linux, use `python3` in place of `py`.
 ### 2. Frontend (second terminal)
 
 ```powershell
-cd frontend
+cd frontend (file path to frontend)
 flutter create . --platforms web
 flutter pub get
 flutter run -d chrome
